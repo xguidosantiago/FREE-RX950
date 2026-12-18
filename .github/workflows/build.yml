@@ -1,0 +1,81 @@
+name: Build RX950
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    name: macOS (VST3 + AU, Universal)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          -DRX950_BUILD_TESTS=ON
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Tests del DSP
+        run: ./build/RX950Tests_artefacts/Release/RX950Tests
+
+      - name: Firmar (ad-hoc)
+        run: |
+          cd build/RX950_artefacts/Release
+          codesign --force --deep --sign - VST3/RX950.vst3
+          codesign --force --deep --sign - AU/RX950.component
+          codesign --force --deep --sign - Standalone/RX950.app
+
+      - name: Validar AU (auval)
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R build/RX950_artefacts/Release/AU/RX950.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          auval -v aufx Rx95 Rxau
+
+      - name: Empaquetar
+        run: |
+          mkdir -p dist
+          cd build/RX950_artefacts/Release
+          ditto -c -k --keepParent VST3/RX950.vst3 "$GITHUB_WORKSPACE/dist/RX950-macOS-VST3.zip"
+          ditto -c -k --keepParent AU/RX950.component "$GITHUB_WORKSPACE/dist/RX950-macOS-AU.zip"
+          ditto -c -k --keepParent Standalone/RX950.app "$GITHUB_WORKSPACE/dist/RX950-macOS-Standalone.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RX950-macOS
+          path: dist/*.zip
+
+  windows:
+    name: Windows (VST3)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configurar
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DRX950_BUILD_TESTS=ON
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Tests del DSP
+        run: .\build\RX950Tests_artefacts\Release\RX950Tests.exe
+
+      - name: Empaquetar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path build\RX950_artefacts\Release\VST3\RX950.vst3 -DestinationPath dist\RX950-Windows-VST3.zip
+          Compress-Archive -Path build\RX950_artefacts\Release\Standalone\RX950.exe -DestinationPath dist\RX950-Windows-Standalone.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RX950-Windows
+          path: dist/*.zip
